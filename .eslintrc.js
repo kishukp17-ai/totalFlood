@@ -1,0 +1,1 @@
+module.exports = require("@lereta/test-automation/eslint-config").defaultConfig;

@@ -1,0 +1,82 @@
+parameters:
+  - name: environments
+    type: object
+
+stages:
+  - ${{ each environment in parameters.environments }}:
+    - stage: ${{ environment.name }}
+      dependsOn: ${{ environment.dependsOn }}
+      trigger: ${{ environment.trigger }}
+      jobs:
+      - job: Run_Tests_in_${{ environment.name }}
+        variables:
+          - name: workingDirectory
+            value: .
+          - name: npm_config_cache
+            value: $(workingDirectory)/.npm
+          - group: AutomationTest-${{ environment.name }}
+        steps:
+        - task: NodeTool@0
+          displayName: Use Node 24.1.0
+          inputs:
+            versionSpec: 24.1.0
+
+        - task: npmAuthenticate@0
+          displayName: Authenticate to npm feed
+          inputs:
+            workingFile: $(workingDirectory)/.npmrc
+
+        - task: Cache@2
+          inputs:
+            key: 'npm | "$(Agent.OS)" | "$(workingDirectory)/package-lock.json"'
+            restoreKeys: |
+              npm | "$(Agent.OS)"
+            path: $(npm_config_cache)
+          displayName: Cache npm
+
+        - script: |
+            npm config set cache "$(npm_config_cache)" --global
+          displayName: Set npm cache dir globally
+
+        - task: Npm@1
+          displayName: Install with npm ci
+          inputs:
+            command: custom
+            customCommand: ci
+            workingDir: $(workingDirectory)
+
+        - script: |
+            npm run $(TEST_SUITE)
+          displayName: Run tests in ${{ environment.name }}
+          workingDirectory: $(workingDirectory)
+          env:
+            APP_ENVIRONMENT: ${{ environment.name }}
+            STORAGE_ACCOUNT_CONNECTION_STRING: $(STORAGE_ACCOUNT_CONNECTION_STRING)
+            DD_API_KEY: $(DD_API_KEY)
+            DD_INSTRUMENTATION_ENABLED: $(DD_INSTRUMENTATION_ENABLED)
+            ENABLE_DD_RUM: $(ENABLE_DD_RUM)
+            ENABLE_DD_APM: $(ENABLE_DD_APM)
+            AZDO_TOKEN: $(AZDO_TOKEN)
+            NODE_ENV: $(NODE_ENV)
+            AZURE_JOB_ID: $(Build.BuildId)
+            CTL_LOGINIDENTIFIER: $(CTL_LOGINIDENTIFIER)
+            CTL_LOGINPASSWORD: $(CTL_LOGINPASSWORD)
+            FAM_LOGINIDENTIFIER: $(FAM_LOGINIDENTIFIER)
+            FAM_LOGINPASSWORD: $(FAM_LOGINPASSWORD)
+            SOL_LOGINIDENTIFIER: $(SOL_LOGINIDENTIFIER)
+            SOL_LOGINIPASSWORD: $(SOL_LOGINIPASSWORD)
+            WELLS_LOGINIDENTIFIER: $(WELLS_LOGINIDENTIFIER)
+            WELLS_LOGINPASSWORD: $(WELLS_LOGINPASSWORD)
+            WLK_LOGINIDENTIFIER: $(WLK_LOGINIDENTIFIER)
+            WLK_LOGINPASSWORD: $(WLK_LOGINPASSWORD)
+
+        - task: PublishTestResults@2
+          displayName: Publish test results
+          inputs:
+            searchFolder: $(workingDirectory)/test-results
+            testResultsFormat: JUnit
+            testResultsFiles: functional-junit-results.xml
+            mergeTestResults: true
+            failTaskOnFailedTests: true
+            testRunTitle: Flood Functional Tests
+          condition: succeededOrFailed()

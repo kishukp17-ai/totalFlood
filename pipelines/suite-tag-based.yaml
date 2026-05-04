@@ -1,0 +1,285 @@
+trigger: none
+pr: none
+
+# =========================================
+# Year-round schedule for 01:00 AM Pacific
+# Azure DevOps runs schedules in UTC
+# =========================================
+schedules:
+  # Winter (PST): 01:00 AM PST = 08:00 UTC
+  - cron: "0 8 * * *"
+    displayName: Daily 01AM PST
+    branches:
+      include:
+        - main
+    always: true
+
+  # Summer (PDT): 01:00 AM PDT = 07:00 UTC
+  - cron: "0 7 * * *"
+    displayName: Daily 01AM PDT
+    branches:
+      include:
+        - main
+    always: false
+pool:
+  name: QAAutomationAgent
+
+parameters:
+  - name: environment
+    displayName: Select Environment
+    type: string
+    default: PROD
+    values:
+      - DEV
+      - QA
+      - UAT
+      - PROD
+
+  - name: testTag
+    displayName: Test Tag (e.g., RegressionSuite, SmokeSuite)
+    type: string
+    default: 'RegressionSuite'
+
+variables:
+  - name: APP_ENVIRONMENT
+    value: '${{ lower(parameters.environment) }}'
+  - name: workingDirectory
+    value: '.'
+  - name: npm_config_cache
+    value: '$(workingDirectory)/.npm'
+
+  # Select the variable group at compile time (literal names only)
+  - ${{ if eq(parameters.environment, 'DEV') }}:
+    - group: 'AutomationTest-DEV'
+  - ${{ if eq(parameters.environment, 'QA') }}:
+    - group: 'AutomationTest-QA'
+  - ${{ if eq(parameters.environment, 'UAT') }}:
+    - group: 'AutomationTest-UAT'
+  - ${{ if eq(parameters.environment, 'PROD') }}:
+    - group: 'AutomationTest-PROD'
+
+stages:
+  - stage: 'Test_Tag_${{ parameters.environment }}'
+    displayName: 'Tag-Based Tests (@${{ parameters.testTag }}) - ${{ parameters.environment }}'
+    jobs:
+      - job: 'Run_Tag_Based_Tests'
+        displayName: 'Run Tests with Tag: @${{ parameters.testTag }}'
+        timeoutInMinutes: 240
+        steps:
+          - task: NodeTool@0
+            displayName: 'Use Node 24.1.0'
+            inputs:
+              versionSpec: '24.1.0'
+
+          - task: npmAuthenticate@0
+            displayName: 'Authenticate to npm feed'
+            inputs:
+              workingFile: $(workingDirectory)/.npmrc
+
+          - task: Cache@2
+            displayName: 'Cache npm dependencies'
+            inputs:
+              key: 'npm | "$(Agent.OS)" | "$(workingDirectory)/package-lock.json"'
+              restoreKeys: |
+                npm | "$(Agent.OS)"
+              path: $(npm_config_cache)
+
+          - script: |
+              npm config set cache "$(npm_config_cache)" --global
+            displayName: 'Set npm cache dir globally'
+            workingDirectory: $(workingDirectory)
+
+          - script: |
+              npm cache clean --force
+            displayName: 'Clear npm cache'
+            workingDirectory: $(workingDirectory)
+
+          - task: Npm@1
+            displayName: 'Install dependencies with npm install'
+            inputs:
+              command: install
+              workingDir: $(workingDirectory)
+
+          - task: Npm@1
+            displayName: 'Build TypeScript'
+            inputs:
+              command: custom
+              customCommand: run build
+              workingDir: $(workingDirectory)
+
+          - script: |
+              npx playwright install
+            displayName: 'Install Playwright browsers'
+            workingDirectory: $(workingDirectory)
+
+          - script: |
+              npx playwright test --grep "@${{ parameters.testTag }}"
+            displayName: 'Run Regression Suite'
+            workingDirectory: $(workingDirectory)
+            continueOnError: true
+            env:
+              APP_ENVIRONMENT: $(APP_ENVIRONMENT)
+              STORAGE_ACCOUNT_CONNECTION_STRING: $(STORAGE_ACCOUNT_CONNECTION_STRING)
+              DD_API_KEY: $(DD_API_KEY)
+              DD_INSTRUMENTATION_ENABLED: $(DD_INSTRUMENTATION_ENABLED)
+              ENABLE_DD_RUM: $(ENABLE_DD_RUM)
+              ENABLE_DD_APM: $(ENABLE_DD_APM)
+              AZDO_TOKEN: $(AZDO_TOKEN)
+              NODE_ENV: $(NODE_ENV)
+              AZURE_JOB_ID: $(Build.BuildId)
+              CTL_LOGINIDENTIFIER: $(CTL_LOGINIDENTIFIER)
+              CTL_LOGINPASSWORD: $(CTL_LOGINPASSWORD)
+              FAM_LOGINIDENTIFIER: $(FAM_LOGINIDENTIFIER)
+              FAM_LOGINPASSWORD: $(FAM_LOGINPASSWORD)
+              SOL_LOGINIDENTIFIER: $(SOL_LOGINIDENTIFIER)
+              SOL_LOGINPASSWORD: $(SOL_LOGINPASSWORD)
+              WELLS_LOGINIDENTIFIER: $(WELLS_LOGINIDENTIFIER)
+              WELLS_LOGINPASSWORD: $(WELLS_LOGINPASSWORD)
+              WLK_LOGINIDENTIFIER: $(WLK_LOGINIDENTIFIER)
+              WLK_LOGINPASSWORD: $(WLK_LOGINPASSWORD)
+
+          - task: PublishTestResults@2
+            displayName: 'Publish test results'
+            inputs:
+              searchFolder: $(workingDirectory)/test-results
+              testResultsFormat: JUnit
+              testResultsFiles: 'functional-junit-results.xml'
+              mergeTestResults: true
+              testRunTitle: '@${{ parameters.testTag }} Tests - ${{ parameters.environment }}'
+            condition: succeededOrFailed()
+
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish test artifacts'
+            inputs:
+              pathToPublish: $(workingDirectory)/test-results
+              artifactName: 'tag-${{ parameters.testTag }}-results-${{ parameters.environment }}'
+            condition: succeededOrFailed()
+
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish HTML report'
+            inputs:
+              pathToPublish: $(workingDirectory)/playwright-report
+              artifactName: 'tag-${{ parameters.testTag }}-html-report-${{ parameters.environment }}'
+            condition: succeededOrFailed()
+
+          # =========================
+          # EMAIL RESULTS 
+          # =========================
+          - task: PowerShell@2
+            displayName: 'Email UI Test Results'
+            condition: and(succeededOrFailed(), or(eq('${{ parameters.environment }}', 'PROD'), eq('${{ parameters.environment }}', 'QA')))
+            inputs:
+              targetType: inline
+              workingDirectory: $(workingDirectory)
+              script: |
+                # -------------------------
+                # Pipeline metadata
+                # -------------------------
+                $pipelineName    = $env:BUILD_DEFINITIONNAME
+                $todayDate       = Get-Date -Format "MM/dd/yyyy hh:mm:ss"
+                $organizationUrl = $env:SYSTEM_TEAMFOUNDATIONCOLLECTIONURI
+                $projectName     = $env:SYSTEM_TEAMPROJECT
+                $buildId         = $env:BUILD_BUILDID
+
+                # -------------------------
+                # Parse JUnit XML results
+                # -------------------------
+                $resultsPath = "$(System.DefaultWorkingDirectory)/test-results"
+                $total = 0; $passed = 0; $failed = 0; $skipped = 0
+
+                Get-ChildItem -Path $resultsPath -Filter "*.xml" -Recurse | ForEach-Object {
+                  try {
+                    [xml]$xml = Get-Content $_.FullName
+
+                    # Handle both <testsuites> and <testsuite> root structures
+                    $suites = $null
+                    if ($xml.testsuites -and $xml.testsuites.testsuite) {
+                      $suites = $xml.testsuites.testsuite
+                    } elseif ($xml.testsuite) {
+                      $suites = $xml.testsuite
+                    }
+
+                    foreach ($suite in $suites) {
+                      foreach ($tc in $suite.testcase) {
+                        $total++
+                        if ($tc.failure) { $failed++ }
+                        elseif ($tc.skipped) { $skipped++ }
+                        else { $passed++ }
+                      }
+                    }
+                  } catch {
+                    Write-Host "⚠️ Failed to parse $($_.FullName) - $($_.Exception.Message)"
+                  }
+                }
+
+                # -------------------------
+                # Email body (HTML)
+                # -------------------------
+                $dashboardUrl = "${organizationUrl}${projectName}/_build/results?buildId=${buildId}&view=ms.vss-test-web.build-test-results-tab"
+
+                $emailBodyResults = @"
+                <div style='font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222;'>
+                  <div style='padding:10px 12px;margin-bottom:12px;border-left:6px solid ${statusColor};background:#f7f7f7;'>
+                    <span style='font-weight:bold;color:${statusColor};'>$statusText</span>
+                  </div>
+
+                  <h3 style='margin:0 0 8px 0;color:#2F4F4F;'>Tag-Based Test Run Results ($($env:APP_ENVIRONMENT.ToUpper()))</h3>
+
+                  <table style='border-collapse:collapse;'>
+                    <tr>
+                      <td style='padding:4px 8px;font-weight:bold;'>Environment:</td>
+                      <td style='padding:4px 8px;text-transform:uppercase;'>$(APP_ENVIRONMENT)</td>
+                    </tr>
+                    <tr>
+                      <td style='padding:4px 8px;font-weight:bold;'>Test Tag:</td>
+                      <td style='padding:4px 8px;'>@${{ parameters.testTag }}</td>
+                    </tr>
+                    <tr>
+                      <td style='padding:4px 8px;font-weight:bold;'>Total Tests:</td>
+                      <td style='padding:4px 8px;'>$total</td>
+                    </tr>
+                    <tr>
+                      <td style='padding:4px 8px;font-weight:bold;'>Passed:</td>
+                      <td style='padding:4px 8px;color:green;'>$passed</td>
+                    </tr>
+                    <tr>
+                      <td style='padding:4px 8px;font-weight:bold;'>Failed:</td>
+                      <td style='padding:4px 8px;color:red;'>$failed</td>
+                    </tr>
+                    <tr>
+                      <td style='padding:4px 8px;font-weight:bold;'>Skipped:</td>
+                      <td style='padding:4px 8px;'>$skipped</td>
+                    </tr>
+                  </table>
+
+                  <div style='margin-top:10px;'>
+                    <b>Pipeline:</b> $pipelineName<br>
+                    <b>Date:</b> $todayDate
+                  </div>
+
+                  <div style='margin-top:12px;'>
+                    <a href="$dashboardUrl" style='display:inline-block;padding:8px 16px;background:#0078d4;color:#fff;text-decoration:none;border-radius:4px;'>
+                      View Azure Test Results Dashboard
+                    </a>
+                  </div>
+                </div>
+                "@
+
+                Write-Host "📨 Sending email to: KYedla@lereta.com"
+
+                $params = @{
+                  SmtpServer = 'mars.lereta.com'
+                  Port       = 25
+                  From       = 'do-not-reply@lereta.com'
+                  To         = @(
+                    "uajmal-c@lereta.com",
+                    "KYedla@lereta.com",
+                    "VShankar@lereta.com"
+                  )
+                  Subject    = "UI Automation Results (@${{ parameters.testTag }}) - ${{ parameters.environment }} | $pipelineName"
+                  Body       = $emailBodyResults
+                  BodyAsHtml = $true
+                }
+
+                Send-MailMessage @params
+                Write-Host "✅ Email sent successfully"

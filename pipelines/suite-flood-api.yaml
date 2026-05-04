@@ -1,0 +1,220 @@
+trigger: none
+pr: none
+
+# =========================================
+# Year-round schedule for 12:00 AM Pacific
+# Azure DevOps runs schedules in UTC
+# =========================================
+schedules:
+  # Winter (PST): 12:00 AM PST = 08:00 UTC
+  - cron: "0 8 * * *"
+    displayName: Daily 12AM PST
+    branches:
+      include:
+        - main
+    always: true
+
+  # Summer (PDT): 12:00 AM PDT = 07:00 UTC
+  - cron: "0 7 * * *"
+    displayName: Daily 12AM PDT
+    branches:
+      include:
+        - main
+    always: false
+
+pool:
+  name: QAAutomationAgent
+
+variables:
+  workingDirectory: '.'
+  npm_config_cache: '$(workingDirectory)/.npm'
+
+stages:
+- stage: Run_SOL_WELLS_API
+  displayName: 'SOL & WELLS API Tests (UAT + PROD)'
+
+  jobs:
+
+  # =========================
+  # UAT JOB
+  # =========================
+  - job: Run_API_Tests_UAT
+    displayName: 'Run SOL & WELLS API Tests - UAT'
+    timeoutInMinutes: 180
+
+    variables:
+      - group: api-flood-secrets-UAT
+      - name: APP_ENVIRONMENT
+        value: uat
+
+    steps:
+    - checkout: self
+
+    - task: NodeTool@0
+      displayName: 'Use Node 24.1.0'
+      inputs:
+        versionSpec: '24.1.0'
+
+    - task: npmAuthenticate@0
+      displayName: 'Authenticate to npm feed'
+      inputs:
+        workingFile: $(workingDirectory)/.npmrc
+
+    - task: Cache@2
+      displayName: 'Cache npm dependencies'
+      inputs:
+        key: 'npm | "$(Agent.OS)" | "$(workingDirectory)/package-lock.json"'
+        restoreKeys: |
+          npm | "$(Agent.OS)"
+        path: $(npm_config_cache)
+
+    - script: |
+        npm config set cache "$(npm_config_cache)" --global
+        npm cache clean --force
+      displayName: 'Prepare npm cache'
+      workingDirectory: $(workingDirectory)
+
+    - task: Npm@1
+      displayName: 'Install dependencies'
+      inputs:
+        command: install
+        workingDir: $(workingDirectory)
+
+    - task: Npm@1
+      displayName: 'Build TypeScript'
+      inputs:
+        command: custom
+        customCommand: run build
+        workingDir: $(workingDirectory)
+
+    - script: |
+        npx playwright install
+      displayName: 'Install Playwright'
+      workingDirectory: $(workingDirectory)
+
+    - script: |
+        echo "Running SOL & WELLS API tests on UAT"
+        npx lereta-test playwright tests/functional/api
+      displayName: 'Execute SOL & WELLS API Tests (UAT)'
+      continueOnError: true
+      workingDirectory: $(workingDirectory)
+      env:
+        APP_ENVIRONMENT: $(APP_ENVIRONMENT)
+        SOL_LOGINIDENTIFIER: $(SOL_LOGINIDENTIFIER)
+        SOL_LOGINPASSWORD: $(SOL_LOGINPASSWORD)
+        WELLS_LOGINIDENTIFIER: $(WELLS_LOGINIDENTIFIER)
+        WELLS_LOGINPASSWORD: $(WELLS_LOGINPASSWORD)
+        AZDO_TOKEN: $(AZDO_TOKEN)
+        NODE_ENV: $(NODE_ENV)
+        AZURE_JOB_ID: $(Build.BuildId)
+
+    - task: PublishTestResults@2
+      displayName: 'Publish UAT Test Results'
+      inputs:
+        searchFolder: $(workingDirectory)/test-results
+        testResultsFormat: JUnit
+        testResultsFiles: '**/*junit*.xml'
+        mergeTestResults: true
+        testRunTitle: 'SOL & WELLS API Tests - UAT'
+      condition: succeededOrFailed()
+
+    - task: PublishBuildArtifacts@1
+      displayName: 'Publish UAT Artifacts'
+      inputs:
+        pathToPublish: $(workingDirectory)/test-results
+        artifactName: 'sol-wells-api-results-uat'
+      condition: succeededOrFailed()
+
+  # =========================
+  # PROD JOB
+  # =========================
+  - job: Run_API_Tests_PROD
+    displayName: 'Run SOL & WELLS API Tests - PROD'
+    timeoutInMinutes: 180
+
+    dependsOn: Run_API_Tests_UAT
+    condition: succeededOrFailed()
+
+    variables:
+      - group: api-flood-secrets-PROD
+      - name: APP_ENVIRONMENT
+        value: prod
+
+    steps:
+    - checkout: self
+
+    - task: NodeTool@0
+      displayName: 'Use Node 24.1.0'
+      inputs:
+        versionSpec: '24.1.0'
+
+    - task: npmAuthenticate@0
+      displayName: 'Authenticate to npm feed'
+      inputs:
+        workingFile: $(workingDirectory)/.npmrc
+
+    - task: Cache@2
+      displayName: 'Cache npm dependencies'
+      inputs:
+        key: 'npm | "$(Agent.OS)" | "$(workingDirectory)/package-lock.json"'
+        restoreKeys: |
+          npm | "$(Agent.OS)"
+        path: $(npm_config_cache)
+
+    - script: |
+        npm config set cache "$(npm_config_cache)" --global
+        npm cache clean --force
+      displayName: 'Prepare npm cache'
+      workingDirectory: $(workingDirectory)
+
+    - task: Npm@1
+      displayName: 'Install dependencies'
+      inputs:
+        command: install
+        workingDir: $(workingDirectory)
+
+    - task: Npm@1
+      displayName: 'Build TypeScript'
+      inputs:
+        command: custom
+        customCommand: run build
+        workingDir: $(workingDirectory)
+
+    - script: |
+        npx playwright install
+      displayName: 'Install Playwright'
+      workingDirectory: $(workingDirectory)
+
+    - script: |
+        echo "Running SOL & WELLS API tests on PROD"
+        npx lereta-test playwright tests/functional/api
+      displayName: 'Execute SOL & WELLS API Tests (PROD)'
+      continueOnError: true
+      workingDirectory: $(workingDirectory)
+      env:
+        APP_ENVIRONMENT: $(APP_ENVIRONMENT)
+        SOL_LOGINIDENTIFIER: $(SOL_LOGINIDENTIFIER)
+        SOL_LOGINPASSWORD: $(SOL_LOGINPASSWORD)
+        WELLS_LOGINIDENTIFIER: $(WELLS_LOGINIDENTIFIER)
+        WELLS_LOGINPASSWORD: $(WELLS_LOGINPASSWORD)
+        AZDO_TOKEN: $(AZDO_TOKEN)
+        NODE_ENV: $(NODE_ENV)
+        AZURE_JOB_ID: $(Build.BuildId)
+
+    - task: PublishTestResults@2
+      displayName: 'Publish PROD Test Results'
+      inputs:
+        searchFolder: $(workingDirectory)/test-results
+        testResultsFormat: JUnit
+        testResultsFiles: '**/*junit*.xml'
+        mergeTestResults: true
+        testRunTitle: 'SOL & WELLS API Tests - PROD'
+      condition: succeededOrFailed()
+
+    - task: PublishBuildArtifacts@1
+      displayName: 'Publish PROD Artifacts'
+      inputs:
+        pathToPublish: $(workingDirectory)/test-results
+        artifactName: 'sol-wells-api-results-prod'
+      condition: succeededOrFailed()
+

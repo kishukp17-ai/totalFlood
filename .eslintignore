@@ -1,0 +1,23 @@
+// .eslintignore
+
+# Playwright Specific
+node_modules/
+test-results/
+playwright-report
+summary.json
+support/playwright-extensions.ts
+
+# IDE - VSCode
+.vscode/*
+
+# Other
+.env
+.env.template
+Bullet.Web.Tests.old/*
+scripts/*
+.husky/*
+.reports/*
+*.json
+*.js
+playwright.config.ts
+playground.spec.ts

@@ -1,0 +1,35 @@
+{
+  "name": "flood.web.tests",
+  "version": "1.0.0",
+  "description": "Flood Automation Tests",
+  "main": "index.js",
+  "engineStrict": true,
+  "scripts": {
+    "compile": "tsc --pretty && tsc --build --clean ",
+    "build": "tsc --noEmit --pretty",
+    "precommit": "npx prettier . --write && npx eslint . --ext .ts,.yaml",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "prettier": "prettier . --check",
+    "prettier:fix": "prettier . --write",
+    "functional:ui": "lereta-test playwright functional/ui",
+    "functional:api": "lereta-test playwright functional/api",
+    "functional:all": "lereta-test playwright functional",
+    "performance:all-e2e": "lereta-test artillery performance/**/api",
+    "prepare": "npx playwright install && husky install .husky"
+  },
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@lereta/artillery-console-reporter": "1.0.4",
+    "@lereta/artillery-datadog-reporter": "1.0.4",
+    "@lereta/artillery-powerbi-reporter": "1.0.4",
+    "@lereta/pw-console-reporter": "1.0.4",
+    "@lereta/pw-datadog-reporter": "1.0.4",
+    "@lereta/pw-powerbi-reporter": "1.0.4",
+    "@lereta/test-automation-common": "1.0.4",
+    "@lereta/test-automation-framework": "1.0.4",
+    "@playwright/test": "1.49.1",
+    "chalk": "^2.4.2"
+  }
+}

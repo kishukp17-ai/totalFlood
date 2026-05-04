@@ -1,0 +1,31 @@
+trigger:
+  - none
+pr: none
+
+pool:
+  name: QAAutomationAgent
+
+parameters:
+  - name: environments
+    type: object
+    default:
+      - name: DEV
+      - name: QA
+      - name: UAT
+      - name: PROD
+  - name: testSuite
+    displayName: Test Suite Name
+    type: string
+    values:
+      - performance:all-e2e
+      - functional:all-e2e
+      - yourNpmScriptName
+variables:
+  - name: TEST_SUITE
+    value: ${{parameters.testSuite}}
+
+extends:
+  template: template.yaml
+  parameters:
+    environments: ${{ parameters.environments }}
+

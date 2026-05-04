@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "baseUrl": "./",
+    "rootDir": "./",
+    "strictNullChecks": true,
+    "esModuleInterop": true,
+    // "strict": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "paths": {
+      "support": ["./support"]
+    },
+    "target": "ES2021",              // ✅ modern JS features
+    "lib": ["ES2021", "DOM"],        // ✅ includes AggregateError + browser APIs
+    "moduleResolution": "node"       // ✅ avoids nodenext resolution errors
+  },
+  "exclude": [
+    "logs/",
+    "reports/",
+    "scripts/",
+    "node_modules/",
+    ".husky/",
+    "eslintrc.js",
+    "eslintrc.cjs",
+    "playwright.config.ts"
+  ]
+}

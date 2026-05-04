@@ -1,0 +1,17 @@
+trigger:
+  - none
+pr: none
+
+pool:
+  name: QAAutomationAgent
+
+parameters:
+  - name: environments
+    type: object
+    default:
+      - name: PROD
+
+extends:
+  template: template.yaml
+  parameters:
+    environments: ${{ parameters.environments }}

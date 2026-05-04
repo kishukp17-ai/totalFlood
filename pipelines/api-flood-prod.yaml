@@ -1,0 +1,222 @@
+trigger: none
+pr: none
+
+# =========================================
+# Year-round schedule for 12:00 AM Pacific
+# Azure DevOps runs schedules in UTC
+# =========================================
+# schedules:
+#   - cron: "0 8 * * *"   # 12 AM PST
+#     displayName: Daily 12AM PST
+#     branches:
+#       include:
+#         - main
+#     always: true
+#
+#   - cron: "0 7 * * *"   # 12 AM PDT
+#     displayName: Daily 12AM PDT
+#     branches:
+#       include:
+#         - main
+#     always: false
+
+pool:
+  name: QAAutomationAgent
+
+variables:
+  workingDirectory: '.'
+  npm_config_cache: '$(workingDirectory)/.npm'
+
+stages:
+  - stage: Run_SOL_WELLS_API
+    displayName: 'SOL & WELLS API Tests – PROD'
+
+    jobs:
+      - job: Run_API_Tests_PROD
+        displayName: 'Run SOL & WELLS API Tests - PROD'
+        timeoutInMinutes: 180
+
+        variables:
+          - group: api-flood-secrets-PROD
+          - name: APP_ENVIRONMENT
+            value: prod
+
+        steps:
+          - checkout: self
+
+          - task: NodeTool@0
+            displayName: 'Use Node 24.1.0'
+            inputs:
+              versionSpec: '24.1.0'
+
+          - task: npmAuthenticate@0
+            displayName: 'Authenticate to npm feed'
+            inputs:
+              workingFile: $(workingDirectory)/.npmrc
+
+          - task: Cache@2
+            displayName: 'Cache npm dependencies'
+            inputs:
+              key: 'npm | "$(Agent.OS)" | "$(workingDirectory)/package-lock.json"'
+              restoreKeys: |
+                npm | "$(Agent.OS)"
+              path: $(npm_config_cache)
+
+          - script: |
+              npm config set cache "$(npm_config_cache)" --global
+              npm cache clean --force
+            displayName: 'Prepare npm cache'
+            workingDirectory: $(workingDirectory)
+
+          - task: Npm@1
+            displayName: 'Install dependencies'
+            inputs:
+              command: install
+              workingDir: $(workingDirectory)
+
+          - task: Npm@1
+            displayName: 'Build TypeScript'
+            inputs:
+              command: custom
+              customCommand: run build
+              workingDir: $(workingDirectory)
+
+          - script: npx playwright install
+            displayName: 'Install Playwright'
+            workingDirectory: $(workingDirectory)
+
+          - script: |
+              echo "Running SOL & WELLS API tests on PROD"
+              npx lereta-test playwright tests/functional/api
+            displayName: 'Execute SOL & WELLS API Tests (PROD)'
+            continueOnError: true
+            workingDirectory: $(workingDirectory)
+            env:
+              APP_ENVIRONMENT: $(APP_ENVIRONMENT)
+              SOL_LOGINIDENTIFIER: $(SOL_LOGINIDENTIFIER)
+              SOL_LOGINPASSWORD: $(SOL_LOGINPASSWORD)
+              WELLS_LOGINIDENTIFIER: $(WELLS_LOGINIDENTIFIER)
+              WELLS_LOGINPASSWORD: $(WELLS_LOGINPASSWORD)
+              AZDO_TOKEN: $(AZDO_TOKEN)
+              NODE_ENV: $(NODE_ENV)
+              AZURE_JOB_ID: $(Build.BuildId)
+
+          - task: PublishTestResults@2
+            displayName: 'Publish PROD Test Results'
+            inputs:
+              searchFolder: $(workingDirectory)/test-results
+              testResultsFormat: JUnit
+              testResultsFiles: '**/*junit*.xml'
+              mergeTestResults: true
+              testRunTitle: 'SOL & WELLS API Tests - PROD'
+            condition: succeededOrFailed()
+
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish PROD Artifacts'
+            inputs:
+              pathToPublish: $(workingDirectory)/test-results
+              artifactName: 'sol-wells-api-results-prod'
+            condition: succeededOrFailed()
+
+          # =========================
+          # EMAIL RESULTS (PROD)
+          # =========================
+          - task: PowerShell@2
+            displayName: 'Email SOL & WELLS API Test Results - PROD'
+            condition: succeededOrFailed()
+            inputs:
+              targetType: inline
+              script: |
+                # -------------------------
+                # Pipeline metadata
+                # -------------------------
+                $pipelineName = $env:BUILD_DEFINITIONNAME
+                $todayDate = Get-Date -Format "MM/dd/yyyy hh:mm:ss"
+                $organizationUrl = $env:SYSTEM_TEAMFOUNDATIONCOLLECTIONURI
+                $projectName = $env:SYSTEM_TEAMPROJECT
+                $buildId = $env:BUILD_BUILDID
+
+                # -------------------------
+                # Parse JUnit XML results
+                # -------------------------
+                $resultsPath = "$(System.DefaultWorkingDirectory)/test-results"
+
+                $total = 0
+                $passed = 0
+                $failed = 0
+                $skipped = 0
+
+                Get-ChildItem -Path $resultsPath -Filter "*.xml" -Recurse | ForEach-Object {
+                  try {
+                    [xml]$xml = Get-Content $_.FullName
+
+                    if ($xml.testsuites) {
+                      $suites = $xml.testsuites.testsuite
+                    }
+                    else {
+                      $suites = $xml.testsuite
+                    }
+
+                    foreach ($suite in $suites) {
+                      foreach ($tc in $suite.testcase) {
+                        $total++
+
+                        if ($tc.failure) {
+                          $failed++
+                        }
+                        elseif ($tc.skipped) {
+                          $skipped++
+                        }
+                        else {
+                          $passed++
+                        }
+                      }
+                    }
+                  }
+                  catch {
+                    Write-Host "⚠️ Failed to parse $($_.FullName)"
+                  }
+                }
+
+                # -------------------------
+                # Email body
+                # -------------------------
+                $emailBodyResults = @"
+                <h3>Pipeline Test Run Results (PROD)</h3>
+                <strong>Environment:</strong> $(APP_ENVIRONMENT)<br>
+                <strong>Total Tests:</strong> $total<br>
+                <strong>Passed:</strong> $passed<br>
+                <strong>Failed:</strong> $failed<br>
+                <strong>Skipped:</strong> $skipped<br>
+                <br>
+                <b>Pipeline:</b> $pipelineName<br>
+                <b>Date:</b> $todayDate<br>
+                <br>
+                <a href="${organizationUrl}${projectName}/_build/results?buildId=${buildId}&view=ms.vss-test-web.build-test-results-tab">
+                  Azure Test Results Dashboard
+                </a>
+                "@
+
+                Write-Host "📨 Sending email to:"
+                Write-Host " - uajmal-c@lereta.com"
+
+                # -------------------------
+                # Send email
+                # -------------------------
+                $params = @{
+                  SmtpServer = 'mars.lereta.com'
+                  Port       = 25
+                  From       = 'do-not-reply@lereta.com'
+                  To         = @("uajmal-c@lereta.com",
+                                  "KYedla@lereta.com",
+                                  "VShankar@lereta.com",
+                                  "omohammed@lereta.com",
+                                  "MGurung-c@lereta.com",
+                                  "INavarro-c@lereta.com")
+                  Subject    = "P2 & Mainframe Flood API Automation Results - PROD | $pipelineName"
+                  Body       = $emailBodyResults
+                  BodyAsHtml = $true
+                }
+
+                Send-MailMessage @params
+                Write-Host "✅ Email sent successfully"

@@ -1,0 +1,18 @@
+{
+  "tabWidth": 2,
+  "bracketSpacing": true,
+  "arrowParens": "always",
+  "overrides": [
+    {
+      "files": "*.ts",
+      "options": {
+        "semi": true,
+        "parser": "typescript",
+        "printWidth": 100,
+        "tabWidth": 2,
+        "useTabs": false,
+        "trailingComma": "es5"
+      }
+    }
+  ]
+}
